@@ -1,0 +1,10 @@
+{
+  "notepad": "notepad.exe",
+  "calculator": "calc.exe",
+  "paint": "mspaint.exe",
+  "file explorer": "explorer.exe",
+  "chrome": "chrome.exe",
+  "edge": "msedge.exe",
+  "excel": "excel.exe",
+  "word": "winword.exe"
+}

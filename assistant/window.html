@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- No network access from this page. pywebview itself needs unsafe-eval. -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval'">
+<title>Voice Assistant</title>
+<style>
+  :root {
+    --bg: #050b12; --panel: #0a1520; --line: #17303f;
+    --text: #d8eaf2; --dim: #7f9dac; --accent: #4fd8ff; --warn: #ffb454;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: grid; grid-template-columns: minmax(320px, 1fr) minmax(380px, 1.15fr);
+    background: radial-gradient(circle at 24% 45%, #0c2536 0, var(--bg) 48%); color: var(--text);
+    font: 15px/1.5 "Segoe UI", sans-serif; overflow: hidden;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  button:disabled { cursor: default; opacity: .45; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+  .core { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; }
+  #orb { width: min(340px, 36vw, 58vh); aspect-ratio: 1; padding: 0; border-radius: 50%; }
+  #orb:disabled { opacity: 1; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #status { font: 300 25px/1.2 "Segoe UI Light", "Segoe UI", sans-serif; }
+  #hint { color: var(--dim); font-size: 13px; min-height: 20px; text-align: center; }
+  #mute { color: var(--dim); font-size: 13px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 99px; }
+  #mute:hover { color: var(--text); border-color: var(--accent); }
+
+  .chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: #08121bcc; border-left: 1px solid var(--line); }
+  #log { flex: 1; overflow-y: auto; padding: 26px 26px 10px; scrollbar-color: var(--line) transparent; }
+  .msg { margin: 0 0 14px; max-width: 88%; width: fit-content; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .you { margin-left: auto; padding: 8px 14px; background: #12384b; border-radius: 14px 14px 3px 14px; }
+  .assistant { font-size: 17px; }
+  .action { font: 12.5px/1.6 Consolas, monospace; color: var(--dim); border-left: 2px solid var(--accent); padding-left: 12px; }
+  .refused, .error { border-left: 2px solid var(--warn); padding-left: 12px; color: var(--warn); }
+  .note { color: var(--dim); }
+  .tries { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 26px; }
+  .tries button { color: var(--dim); font-size: 13px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 99px; }
+  .tries button:hover:enabled { color: var(--text); border-color: var(--accent); }
+  #question { margin: 8px 26px; padding: 16px; background: var(--panel); border: 1px solid var(--warn); border-radius: 10px; }
+  #question[hidden] { display: none; }
+  #question p { margin: 0 0 14px; max-height: 30vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #question button { padding: 8px 20px; margin-right: 8px; border-radius: 10px; border: 1px solid var(--line); }
+  #question #yes { background: var(--warn); border-color: var(--warn); color: #2b1800; font-weight: 600; }
+  form { display: flex; gap: 10px; padding: 10px 26px 24px; }
+  input {
+    flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; padding: 11px 14px;
+  }
+  input::placeholder { color: var(--dim); }
+  form button { padding: 0 20px; border-radius: 10px; background: var(--accent); color: #04202b; font-weight: 600; }
+</style>
+</head>
+<body>
+  <section class="core">
+    <button id="orb" aria-label="Speak" disabled><canvas id="canvas"></canvas></button>
+    <div id="status" role="status">Starting up</div>
+    <div id="hint">Loading the speech model</div>
+    <button id="mute" aria-pressed="false">Mute spoken replies</button>
+  </section>
+
+  <section class="chat">
+    <div id="log" aria-live="polite"></div>
+    <div id="question" role="alertdialog" aria-labelledby="question-text" hidden>
+      <p id="question-text"></p>
+      <button id="yes">Move</button>
+      <button id="no">Cancel</button>
+    </div>
+    <div class="tries">
+      <button>Open Notepad</button>
+      <button>Open Calculator</button>
+      <button>Create a folder called Demo on my desktop</button>
+    </div>
+    <form id="form">
+      <input id="text" placeholder="Type a command" aria-label="Command" autocomplete="off">
+      <button id="send" disabled>Send</button>
+    </form>
+  </section>
+
+<script>
+const $ = id => document.getElementById(id);
+const LABELS = {
+  loading:   ["Starting up", "Loading the speech model"],
+  ready:     ["Ready", "Click the core or press Space to speak"],
+  listening: ["Listening", "Click or press Space when you finish"],
+  confirm:   ["Waiting for you", "Check the move, then choose Move or Cancel"],
+  thinking:  ["Thinking", "Working on it"],
+  speaking:  ["Speaking", ""],
+};
+let status = "loading", level = 0, seen = 0, questionId = null;
+
+function show(message) {
+  const line = document.createElement("div");
+  const refused = message.who === "action" && message.text.includes("] refused:");
+  line.className = "msg " + message.who + (refused ? " refused" : "");
+  line.textContent = message.text;   // never innerHTML: file names are untrusted
+  $("log").append(line);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+function showQuestion(question) {
+  const id = question ? question.id : null;
+  if (id === questionId) return;
+  questionId = id;
+  $("question").hidden = !question;
+  $("question-text").textContent = question ? question.text : "";
+  if (question) {
+    $("no").focus();   // a stray Space or Enter cancels, never moves
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+}
+
+async function poll() {
+  try {
+    const state = await pywebview.api.poll(seen);
+    seen += state.messages.length;
+    state.messages.forEach(show);
+    level = state.level;
+    if (state.status !== status) {
+      const first = status === "loading";
+      status = state.status;
+      const canSpeak = state.voice && (status === "ready" || status === "listening");
+      $("orb").disabled = !canSpeak;
+      $("orb").setAttribute("aria-label", status === "listening" ? "Stop listening" : "Speak");
+      $("status").textContent = LABELS[status][0];
+      $("hint").textContent = status === "ready" && !state.voice ? "Type a command" : LABELS[status][1];
+      $("send").disabled = status !== "ready";
+      document.querySelectorAll(".tries button").forEach(b => b.disabled = status !== "ready");
+      // Keep Space working, unless the user is typing a command.
+      if (canSpeak && (first || document.activeElement !== $("text"))) $("orb").focus({ focusVisible: false });
+    }
+    showQuestion(state.question);
+    $("mute").textContent = state.muted ? "Unmute spoken replies" : "Mute spoken replies";
+    $("mute").setAttribute("aria-pressed", state.muted);
+  } finally {
+    setTimeout(poll, 100);
+  }
+}
+
+$("orb").onclick = () => pywebview.api.toggle_mic();
+$("mute").onclick = () => pywebview.api.toggle_mute();
+$("yes").onclick = () => pywebview.api.answer_question(questionId, true);
+$("no").onclick = () => pywebview.api.answer_question(questionId, false);
+$("form").onsubmit = async event => {
+  event.preventDefault();
+  if (await pywebview.api.send($("text").value)) $("text").value = "";
+};
+document.querySelectorAll(".tries button").forEach(b => b.onclick = () => pywebview.api.send(b.textContent));
+window.addEventListener("pywebviewready", poll);
+
+// --- the core ---------------------------------------------------------------
+const canvas = $("canvas"), ctx = canvas.getContext("2d");
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const SPEED = { loading: .5, ready: .35, listening: .7, confirm: .2, thinking: 2.4, speaking: .9 };
+let angle = 0, pulse = 0, last = 0;
+
+function arc(radius, from, length, width, alpha) {
+  ctx.globalAlpha = alpha; ctx.lineWidth = width;
+  ctx.beginPath(); ctx.arc(0, 0, radius, from, from + length); ctx.stroke();
+}
+
+function draw(now) {
+  const step = Math.min(.05, (now - last) / 1000); last = now;
+  if (!still) angle += step * SPEED[status];
+  const target = status === "listening" ? Math.min(1, level * 9)
+    : status === "speaking" ? .45 + .35 * Math.sin(now / 90) * Math.sin(now / 230)
+    : .12 + .08 * Math.sin(now / 900);
+  pulse += ((still && status !== "listening" ? .2 : target) - pulse) * .18;
+
+  const size = canvas.clientWidth, scale = devicePixelRatio || 1;
+  if (canvas.width !== Math.round(size * scale)) canvas.width = canvas.height = Math.round(size * scale);
+  const unit = canvas.width / 200;
+  ctx.setTransform(unit, 0, 0, unit, canvas.width / 2, canvas.height / 2);
+  ctx.clearRect(-100, -100, 200, 200);
+  const color = status === "listening" || status === "confirm" ? "#ffb454" : "#4fd8ff";
+  ctx.strokeStyle = ctx.fillStyle = ctx.shadowColor = color;
+
+  // Outer tick marks, like an instrument dial
+  ctx.shadowBlur = 0;
+  for (let i = 0; i < 90; i++) {
+    const a = i * Math.PI / 45 + angle * .15, long = i % 15 === 0;
+    ctx.globalAlpha = long ? .8 : .28; ctx.lineWidth = long ? 1.1 : .6;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * (long ? 87 : 90), Math.sin(a) * (long ? 87 : 90));
+    ctx.lineTo(Math.cos(a) * 94, Math.sin(a) * 94); ctx.stroke();
+  }
+
+  // Rotating rings
+  ctx.shadowBlur = 8 * unit;
+  arc(80, 0, Math.PI * 2, .4, .3);
+  for (const a of [0, 2.1, 4.2]) arc(80, a + angle, 1.2, 2.2, .85);
+  for (const a of [0, 3.14]) arc(71, a - angle * 1.5, 2.2, 1, .6);
+  for (let i = 0; i < 24; i++) arc(60, i * Math.PI / 12 + angle * .5, .17, 5, i % 4 ? .28 : .75);
+
+  // Voice ring: bars grow with the sound level
+  ctx.shadowBlur = 0;
+  for (let i = 0; i < 60; i++) {
+    const a = i * Math.PI / 30;
+    const wave = still ? .5 : .5 + .5 * Math.sin(i * 1.7 + now / 130) * Math.sin(i * .6 - now / 210);
+    const end = 41 + 1.5 + wave * pulse * 13;
+    ctx.globalAlpha = .75; ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 41, Math.sin(a) * 41);
+    ctx.lineTo(Math.cos(a) * end, Math.sin(a) * end); ctx.stroke();
+  }
+
+  // Glowing centre
+  const radius = 27 + pulse * 8, glow = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+  glow.addColorStop(0, "#ffffff"); glow.addColorStop(.35, color); glow.addColorStop(1, color + "00");
+  ctx.globalAlpha = status === "loading" ? .45 : .95; ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(0, 0, radius, 0, Math.PI * 2); ctx.fill();
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
