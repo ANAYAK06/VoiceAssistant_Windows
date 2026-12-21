@@ -1,4 +1,4 @@
-# Voice Assistant for Windows
+# Adam: a private voice assistant for Windows
 
 Speak a command and the laptop does it. Speech recognition runs locally with
 Whisper, and Claude tool use decides which action to run.
@@ -14,6 +14,8 @@ microphone -> Whisper (local) -> Claude (chooses an action) -> actions.py (check
 | File | Job |
 |---|---|
 | `assistant/voice.py` | Microphone to text, text to speech |
+| `assistant/wake.py` | "Hey Adam": waits for the wake word, then catches the command |
+| `assistant/record_voice.py` | Saves clips of your voice, to check and tune the wake word |
 | `assistant/brain.py` | Conversation with Claude and the tool loop |
 | `assistant/actions.py` | The actions and all safety checks |
 | `assistant/window.py` | App window: state and background work |
@@ -33,7 +35,19 @@ microphone -> Whisper (local) -> Claude (chooses an action) -> actions.py (check
 
 ## Privacy
 
-Audio stays on the laptop. The recognised text, and the names and paths of files
+Audio stays on the laptop. "Hey Adam" is off when the app starts. While it is on,
+the microphone stays open, but sound before the wake word is thrown away. A weak
+match counts only if Whisper, on the laptop, also hears "Hey Adam". If other speech
+still triggers it by mistake, the words that follow are sent as a command.
+
+While it is on, the window shows how well the last sound matched "Hey Adam". 50%
+or more is a certain match, 5% to 50% is a weak one. You can also click once and
+speak: the command is sent when you stop talking.
+
+`--record-voice` saves clips of your voice in `my_voice`, on this laptop only. Git
+ignores that folder. The assistant does not use the clips yet.
+
+The recognised text, and the names and paths of files
 found by a search, are sent to the Claude API.
 
 ## Setup (PowerShell, Python 3.12)
@@ -53,6 +67,7 @@ Paste your Claude API key after `ANTHROPIC_API_KEY=` and save.
 .venv\Scripts\python -m assistant --text   # type commands, try this first
 .venv\Scripts\python -m assistant          # speak commands
 .venv\Scripts\python -m assistant --window # app window: speak or type
+.venv\Scripts\python -m assistant --record-voice # save clips of your voice
 ```
 
 The first voice run downloads the speech model, so it takes a few minutes.
@@ -64,6 +79,14 @@ The first voice run downloads the speech model, so it takes a few minutes.
 ```
 
 The tests use a fake Claude, so they need no API key and cost nothing.
+
+## Credits
+
+"Hey Adam" is our own wake word model (`assistant/hey_adam.onnx`), trained on
+computer-generated voices with
+[LiveKit WakeWord](https://github.com/livekit/livekit-wakeword) (Apache 2.0). It is
+named after my two children. The speech detector is Silero VAD, through
+[openWakeWord](https://github.com/dscripka/openWakeWord), downloaded the first time.
 
 ## Add an app
 

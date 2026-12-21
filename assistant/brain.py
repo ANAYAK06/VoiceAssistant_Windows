@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from .actions import ActionError, Actions
 
-SYSTEM_PROMPT = """You are a voice assistant on the user's Windows laptop.
+SYSTEM_PROMPT = """You are Adam, a voice assistant on the user's Windows laptop.
 Use the tools to do what the user asks. One request may need several tools.
 The words come from speech recognition, so allow for small mistakes, but if a
 name or request is unclear, ask instead of guessing.

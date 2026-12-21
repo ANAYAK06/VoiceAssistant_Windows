@@ -11,7 +11,11 @@ SAMPLE_RATE = 16_000  # what Whisper expects
 class Listener:
     def __init__(self, model_size: str, language: str | None, hint: str):
         print(f"Loading speech model '{model_size}' (the first run downloads it)...")
-        self._model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        options = {"device": "cpu", "compute_type": "int8"}
+        try:  # the copy on this laptop: no waiting for an online check
+            self._model = WhisperModel(model_size, local_files_only=True, **options)
+        except (FileNotFoundError, RuntimeError):  # missing, or only partly downloaded
+            self._model = WhisperModel(model_size, **options)
         self._language = language
         self._hint = hint  # app names etc., so Whisper spells them correctly
         self._chunks: list[np.ndarray] = []
@@ -47,9 +51,11 @@ class Listener:
         self._chunks.append(data.copy())
         self.level = float(np.sqrt(np.mean(data**2)))
 
-    def transcribe(self, audio: np.ndarray) -> str:
+    def transcribe(self, audio: np.ndarray, expect: str = "") -> str:
+        """`expect` is a phrase that is probably in the sound, so it is spelled correctly."""
+        hint = ", ".join(part for part in (expect, self._hint) if part)
         segments, _ = self._model.transcribe(
-            audio, language=self._language, initial_prompt=self._hint, vad_filter=True
+            audio, language=self._language, initial_prompt=hint, vad_filter=True
         )
         return " ".join(segment.text.strip() for segment in segments).strip()
 

@@ -1,18 +1,33 @@
 """Start with:  python -m assistant          (voice)
               python -m assistant --text   (typing, no microphone)
               python -m assistant --window (app window, voice and typing)
+              python -m assistant --record-voice (save your voice on this laptop)
 """
 
 import argparse
 import os
 import sys
+import threading
+from functools import cached_property
 
-import anthropic
 from dotenv import load_dotenv
 
 from .actions import Actions
 from .brain import Brain
 from .config import PROJECT_DIR, allowed_apps, allowed_folders
+
+
+class LazyClaude:
+    """The Claude client, loaded on first use (like Lazy<T> in C#).
+
+    Importing the library takes seconds, and the window should not wait for it.
+    """
+
+    @cached_property
+    def messages(self):
+        import anthropic
+
+        return anthropic.Anthropic().messages
 
 
 def show_problem(message: str) -> None:
@@ -36,7 +51,19 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--text", action="store_true", help="type commands instead of speaking")
     mode.add_argument("--window", action="store_true", help="open the app window")
+    mode.add_argument("--record-voice", action="store_true", help="save clips of your voice")
     args = parser.parse_args()
+
+    if args.record_voice:  # needs no API key: nothing leaves the laptop
+        from .record_voice import record_voice
+        from .wake import WakeModels, microphone
+
+        folder = PROJECT_DIR / "my_voice"
+        if folder.exists() and not ask_in_terminal("Replace your earlier recordings?"):
+            return
+        print("Loading...")
+        record_voice(folder, WakeModels(), microphone)
+        return
 
     load_dotenv(PROJECT_DIR / ".env")
     if not os.getenv("ANTHROPIC_API_KEY"):
@@ -44,7 +71,10 @@ def main() -> None:
         sys.exit(1)
 
     actions = Actions(allowed_folders(), allowed_apps(), confirm=ask_in_terminal)
-    brain = Brain(anthropic.Anthropic(), actions, os.getenv("CLAUDE_MODEL", "claude-haiku-5-5"))
+    claude = LazyClaude()
+    # Load it behind the scenes now, so the first command does not wait either.
+    threading.Thread(target=lambda: claude.messages, daemon=True).start()
+    brain = Brain(claude, actions, os.getenv("CLAUDE_MODEL", "claude-haiku-5-5"))
 
     def load_voice():
         from .voice import Listener, speak
@@ -56,14 +86,21 @@ def main() -> None:
         )
         return listener, speak
 
+    def load_wake():
+        from .wake import WakeModels, microphone
+
+        return WakeModels(), microphone
+
     if args.window:
         from .window import open_window
 
         # pythonw.exe has no terminal, and some libraries fail when printing to nothing.
         sys.stdout = sys.stdout or open(os.devnull, "w")
         sys.stderr = sys.stderr or open(os.devnull, "w")
-        open_window(brain, load_voice)
+        open_window(brain, load_voice, load_wake)
         return
+
+    import anthropic
 
     listener, speak = (None, None) if args.text else load_voice()
 
