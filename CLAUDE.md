@@ -25,7 +25,7 @@ Python. Explain Python-specific ideas briefly, comparing with C# where it helps.
 ## Status
 
 Built: create folder, open app, find file, text mode, voice mode, app window,
-move file, 56 tests.
+move file, "Hey Adam" wake word, 83 tests.
 
 Checked on the owner's Windows laptop (17 December 2026): all tests, live
 Claude API, app window, create folder, open app, find file, move file,
@@ -38,9 +38,16 @@ Work on one step at a time, in this order. Update this list when a step is done.
 1. [x] Set up on this laptop. Get the tests, text mode and voice mode working.
 2. [x] Add an app window (pywebview) with a Jarvis-like look.
 3. [x] Add moving files, with a confirmation before anything moves.
-4. [ ] Add a wake word, so pressing Enter is not needed.
-5. [ ] Publish on GitHub with a one-minute demo video.
-6. [ ] Try Malayalam and Finnish, and note how accurate they are.
+4. [x] Add a wake word, so pressing Enter is not needed. "Hey Jarvis" worked 5
+   times out of 5 live (19 December 2026).
+5. [ ] Change the wake word and name to "Hey Adam". Train the model with
+   livekit-wakeword in WSL (`~/hey-adam`), and test it on the owner's recordings
+   before switching. In public, say only "named after my two children".
+   Trained and switched. On recordings (21 December 2026): 10 of 10 accepted
+   (8 certain, 2 confirmed by Whisper), no false accepts in 30 seconds of talk or
+   10 "Hey Jarvis" clips. Left: a live check with the microphone.
+6. [ ] Publish on GitHub with a one-minute demo video.
+7. [ ] Try Malayalam and Finnish, and note how accurate they are.
 
 ## Rules
 
